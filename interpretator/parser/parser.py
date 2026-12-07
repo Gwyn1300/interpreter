@@ -7,6 +7,7 @@ from poliz.constants import ConstantTable
 from identifiers.identifier_table import IdentifierTable
 from identifiers.identifier_table import Identifier
 
+
 OPERATOR_COMMANDS = {
     "+": Command.ADD,
     "-": Command.SUB,
@@ -25,14 +26,15 @@ OPERATOR_COMMANDS = {
     ">=": Command.CMPGE,
 }
 
+
 class Parser:
 
     def __init__(
-            self,
-            tokens,
-            identifier_table=None,
-            constant_table=None,
-            poliz=None
+        self,
+        tokens,
+        identifier_table=None,
+        constant_table=None,
+        poliz=None
     ):
         self.tokens = tokens
         self.position = 0
@@ -45,10 +47,12 @@ class Parser:
     def current_token(self):
         return self.tokens[self.position]
 
-    def emit_operator(self, operator):
+    def emit_operator(self, operator, token=None):
         if self.poliz is not None:
             self.poliz.write_cmd(
-                OPERATOR_COMMANDS[operator]
+                OPERATOR_COMMANDS[operator],
+                line=token.line if token else None,
+                column=token.column if token else None,
             )
 
     def advance(self):
@@ -93,7 +97,21 @@ class Parser:
             token.column
         )
 
-    
+    def expect_type(self, token_type):
+        if self.check_type(token_type):
+            token = self.current_token
+            self.advance()
+            return token
+
+        token = self.current_token
+
+        raise ParserError(
+            f"Ожидался токен типа {token_type.name}, "
+            f"получен {token.type.name} ('{token.lexeme}')",
+            token.line,
+            token.column
+        )
+
     def parse_program(self):
         self.parse_statement_list()
 
@@ -108,7 +126,6 @@ class Parser:
 
         return True
 
-    
     def parse_statement_list(self, stop_lexeme=None):
         while (
             not self.check_type(TokenType.EOF)
@@ -130,36 +147,27 @@ class Parser:
                     token.column
                 )
 
-
-    
     def parse_statement(self):
         token = self.current_token
 
-        # Объявление переменной
         if token.lexeme in ("int", "float", "string", "const"):
             self.parse_declaration()
-        
-        # Условный оператор
+
         elif token.lexeme == "if":
             self.parse_if_statement()
 
-        # Цикл
         elif token.lexeme == "while":
             self.parse_while_statement()
 
-        # Ввод
         elif token.lexeme == "read":
             self.parse_read_statement()
 
-        # Вывод
         elif token.lexeme == "write":
             self.parse_write_statement()
 
-        # Блок
         elif token.lexeme == "{":
             self.parse_block()
 
-        # Присваивание
         elif token.type == TokenType.IDENTIFIER:
             self.parse_assignment()
 
@@ -169,15 +177,15 @@ class Parser:
                 token.line,
                 token.column
             )
-    
+
     def parse_declaration(self):
         if self.check_lexeme("const"):
             self.parse_constant_declaration()
         else:
             self.parse_variable_declaration()
 
-
     def parse_if_statement(self):
+        if_token = self.current_token
         self.expect("if")
 
         self.expect("(")
@@ -194,26 +202,42 @@ class Parser:
 
         self.expect(")")
 
-        # Условный переход
         false_jump = None
 
         if self.poliz is not None:
-            self.poliz.write_cmd(Command.JZ)
-            false_jump = self.poliz.write_cmd_ptr(-1)
+            self.poliz.write_cmd(
+                Command.JZ,
+                line=if_token.line,
+                column=if_token.column,
+            )
+
+            false_jump = self.poliz.write_cmd_ptr(
+                -1,
+                line=if_token.line,
+                column=if_token.column,
+            )
 
         self.parse_block()
 
         if self.check_lexeme("else"):
+            else_token = self.current_token
             self.advance()
 
-            # Безусловный переход через ветку else
             end_jump = None
 
             if self.poliz is not None:
-                self.poliz.write_cmd(Command.JMP)
-                end_jump = self.poliz.write_cmd_ptr(-1)
+                self.poliz.write_cmd(
+                    Command.JMP,
+                    line=else_token.line,
+                    column=else_token.column,
+                )
 
-                # JZ направляем на начало else
+                end_jump = self.poliz.write_cmd_ptr(
+                    -1,
+                    line=else_token.line,
+                    column=else_token.column,
+                )
+
                 self.poliz.set_cmd_ptr(
                     false_jump,
                     self.poliz.position
@@ -221,7 +245,6 @@ class Parser:
 
             self.parse_block()
 
-            # JMP направляем за пределы else
             if self.poliz is not None:
                 self.poliz.set_cmd_ptr(
                     end_jump,
@@ -229,18 +252,16 @@ class Parser:
                 )
 
         else:
-            # Если else отсутствует, JZ направляем за пределы if
             if self.poliz is not None:
                 self.poliz.set_cmd_ptr(
                     false_jump,
                     self.poliz.position
                 )
 
-
     def parse_while_statement(self):
+        while_token = self.current_token
         self.expect("while")
 
-        # Запоминаем начало проверки условия
         loop_start = None
 
         if self.poliz is not None:
@@ -260,70 +281,92 @@ class Parser:
 
         self.expect(")")
 
-        # Условный переход при ложном условии
         false_jump = None
 
         if self.poliz is not None:
-            self.poliz.write_cmd(Command.JZ)
-            false_jump = self.poliz.write_cmd_ptr(-1)
+            self.poliz.write_cmd(
+                Command.JZ,
+                line=while_token.line,
+                column=while_token.column,
+            )
 
-        # Тело цикла
+            false_jump = self.poliz.write_cmd_ptr(
+                -1,
+                line=while_token.line,
+                column=while_token.column,
+            )
+
         self.parse_block()
 
         if self.poliz is not None:
-            # Возвращаемся к проверке условия
-            self.poliz.write_cmd(Command.JMP)
-            self.poliz.write_cmd_ptr(loop_start)
+            self.poliz.write_cmd(
+                Command.JMP,
+                line=while_token.line,
+                column=while_token.column,
+            )
 
-            # Выход из цикла
+            self.poliz.write_cmd_ptr(
+                loop_start,
+                line=while_token.line,
+                column=while_token.column,
+            )
+
             self.poliz.set_cmd_ptr(
                 false_jump,
                 self.poliz.position
             )
-    
+
     def parse_read_statement(self):
+        read_token = self.current_token
         self.expect("read")
         self.expect("(")
 
         token = self.expect_type(TokenType.IDENTIFIER)
 
-        identifier = None
+        identifier = self.identifier_table.lookup(token.lexeme)
 
-        if self.identifier_table is not None:
-            identifier = self.identifier_table.lookup(token.lexeme)
-
-            if identifier.is_const:
-                raise ParserError(
-                    f"Нельзя вводить значение в константу '{token.lexeme}'",
-                    token.line,
-                    token.column
-                )
+        if identifier.is_const:
+            raise ParserError(
+                f"Нельзя изменять константу '{token.lexeme}'",
+                token.line,
+                token.column,
+            )
 
         if self.poliz is not None:
-            if identifier is not None:
-                self.poliz.write_var(identifier.index)
+            self.poliz.write_var(
+                identifier.index,
+                line=token.line,
+                column=token.column,
+            )
 
-            self.poliz.write_cmd(Command.READ)
+            self.poliz.write_cmd(
+                Command.READ,
+                line=read_token.line,
+                column=read_token.column,
+            )
 
         self.expect(")")
         self.expect(";")
 
-        if identifier is not None:
-            identifier.initialized = True
+        identifier.initialized = True
 
     def parse_write_statement(self):
+        write_token = self.current_token
         self.expect("write")
         self.expect("(")
 
         self.parse_expression()
 
         if self.poliz is not None:
-            self.poliz.write_cmd(Command.WRITE)
+            self.poliz.write_cmd(
+                Command.WRITE,
+                line=write_token.line,
+                column=write_token.column,
+            )
 
         self.expect(")")
         self.expect(";")
-    
-    
+
     def parse_block(self):
         self.expect("{")
 
@@ -337,67 +380,61 @@ class Parser:
             if self.identifier_table is not None:
                 self.identifier_table.exit_scope()
 
-    
     def parse_assignment(self):
-        identifier = self.expect_type(TokenType.IDENTIFIER)
+        token = self.current_token
+        self.advance()
 
-        variable = None
+        identifier = self.identifier_table.lookup(token.lexeme)
 
-        if self.identifier_table is not None:
-            variable = self.identifier_table.lookup(identifier.lexeme)
-
-            if variable.is_const:
-                raise ParserError(
-                    f"Нельзя изменить константу '{identifier.lexeme}'",
-                    identifier.line,
-                    identifier.column
-                )
+        if identifier.is_const:
+            raise ParserError(
+                f"Нельзя изменять константу '{token.lexeme}'",
+                token.line,
+                token.column
+            )
 
         if self.poliz is not None:
-            self.poliz.write_var(variable.index)
+            self.poliz.write_var(
+                identifier.index,
+                line=token.line,
+                column=token.column,
+            )
 
         self.expect("=")
 
         expression_type = self.parse_expression()
 
-        if (
-            variable is not None
-            and expression_type is not None
-            and variable.data_type != expression_type
-            and not (
-                variable.data_type == "float"
-                and expression_type == "int"
-            )
-        ):
-            raise ParserError(
-                f"Несовместимые типы при присваивании: "
-                f"{variable.data_type} и {expression_type}",
-                identifier.line,
-                identifier.column
-            )
+        if expression_type is not None:
+            if identifier.data_type == "int" and expression_type == "float":
+                raise ParserError(
+                    "Нельзя присвоить значение float переменной int",
+                    token.line,
+                    token.column
+                )
+
+            if (
+                identifier.data_type != expression_type
+                and not (
+                    identifier.data_type == "float"
+                    and expression_type == "int"
+                )
+            ):
+                raise ParserError(
+                    f"Несовместимые типы при присваивании: "
+                    f"{identifier.data_type} и {expression_type}",
+                    token.line,
+                    token.column
+                )
 
         if self.poliz is not None:
-            self.poliz.write_cmd(Command.SET)
+            self.poliz.write_cmd(
+                Command.SET,
+                line=token.line,
+                column=token.column,
+            )
 
         self.expect(";")
-
-        if variable is not None:
-            variable.initialized = True
-    
-    def expect_type(self, token_type):
-        if self.check_type(token_type):
-            token = self.current_token
-            self.advance()
-            return token
-
-        token = self.current_token
-
-        raise ParserError(
-            f"Ожидался токен типа {token_type.name}, "
-            f"получен {token.type.name} ('{token.lexeme}')",
-            token.line,
-            token.column
-        )
+        identifier.initialized = True
 
     def parse_type(self):
         token = self.current_token
@@ -413,91 +450,122 @@ class Parser:
         return token.lexeme
 
     def parse_variable_declaration(self):
-        variable_type = self.parse_type()
+        data_type = self.current_token.lexeme
+        self.advance()
+
         token = self.expect_type(TokenType.IDENTIFIER)
-    
-        # Добавляем переменную в таблицу идентификаторов
-        variable = None
-    
-        if self.identifier_table is not None:
-            variable = Identifier(token.lexeme, variable_type)
-            self.identifier_table.insert(variable)
-    
-        has_initial_value = self.match("=")
-    
-        if has_initial_value:
-            # Записываем переменную в ПОЛИЗ
-            if self.poliz is not None and variable is not None:
-                self.poliz.write_var(variable.index)
-    
-            # Разбираем начальное значение и получаем его тип
-            expression_type = self.parse_expression()
-    
-            # Проверяем совместимость типов
-            if (
-                expression_type is not None
-                and expression_type != variable_type
-            ):
-                raise ParserError(
-                    f"Несовместимые типы при инициализации: "
-                    f"{variable_type} и {expression_type}",
-                    token.line,
-                    token.column
-                )
-    
-            # Записываем команду присваивания
+
+        identifier = Identifier(
+            name=token.lexeme,
+            data_type=data_type,
+        )
+
+        self.identifier_table.insert(identifier)
+
+        if self.match("="):
             if self.poliz is not None:
-                self.poliz.write_cmd(Command.SET)
-    
-            # Отмечаем переменную как инициализированную
-            if variable is not None:
-                variable.initialized = True
-    
-        self.expect(";")
-    
-    def parse_constant_declaration(self):
-        self.expect("const")
+                self.poliz.write_var(
+                    identifier.index,
+                    line=token.line,
+                    column=token.column,
+                )
 
-        declared_type = None
+            expression_type = self.parse_expression()
 
-        if self.current_token.lexeme in ("int", "float", "string"):
-            declared_type = self.parse_type()
+            if expression_type is not None:
+                if data_type == "int" and expression_type == "float":
+                    raise ParserError(
+                        "Нельзя присвоить значение float переменной int",
+                        token.line,
+                        token.column
+                    )
 
-        token = self.expect_type(TokenType.IDENTIFIER)
+                if (
+                    data_type != expression_type
+                    and not (
+                        data_type == "float"
+                        and expression_type == "int"
+                    )
+                ):
+                    raise ParserError(
+                        f"Несовместимые типы при объявлении: "
+                        f"{data_type} и {expression_type}",
+                        token.line,
+                        token.column
+                    )
 
-        identifier = None
-
-        if self.identifier_table is not None:
-            identifier = Identifier(
-                token.lexeme,
-                declared_type or "const",
-                is_const=True
-            )
-            self.identifier_table.insert(identifier)
-
-        self.expect("=")
-
-        if self.poliz is not None and identifier is not None:
-            self.poliz.write_var(identifier.index)
-
-        expression_type = self.parse_expression()
-
-        if declared_type is not None and expression_type != declared_type:
-            raise ParserError(
-                f"Несовместимые типы при инициализации константы: "
-                f"{declared_type} и {expression_type}",
-                token.line,
-                token.column
-            )
-
-        if identifier is not None:
-            if declared_type is None:
-                identifier.data_type = expression_type
+            if self.poliz is not None:
+                self.poliz.write_cmd(
+                    Command.SET,
+                    line=token.line,
+                    column=token.column,
+                )
 
             identifier.initialized = True
 
+        self.expect(";")
+
+    def parse_constant_declaration(self):
+        self.expect("const")
+
+        data_type = None
+
+        if self.current_token.lexeme in ("int", "float", "string"):
+            data_type = self.current_token.lexeme
+            self.advance()
+
+        token = self.expect_type(TokenType.IDENTIFIER)
+
+        identifier = Identifier(
+            name=token.lexeme,
+            data_type=data_type,
+            is_const=True,
+        )
+
+        self.identifier_table.insert(identifier)
+
+        self.expect("=")
+
         if self.poliz is not None:
-            self.poliz.write_cmd(Command.SET)
+            self.poliz.write_var(
+                identifier.index,
+                line=token.line,
+                column=token.column,
+            )
+
+        expression_type = self.parse_expression()
+
+        if expression_type is not None:
+            if data_type == "int" and expression_type == "float":
+                raise ParserError(
+                    "Нельзя присвоить значение float константе int",
+                    token.line,
+                    token.column,
+                )
+
+            if (
+                data_type is not None
+                and data_type != expression_type
+                and not (
+                    data_type == "float"
+                    and expression_type == "int"
+                )
+            ):
+                raise ParserError(
+                    f"Несовместимые типы при объявлении константы: "
+                    f"{data_type} и {expression_type}",
+                    token.line,
+                    token.column,
+                )
+
+        if self.poliz is not None:
+            self.poliz.write_cmd(
+                Command.SET,
+                line=token.line,
+                column=token.column,
+            )
+
+        identifier.initialized = True
 
         self.expect(";")
 
@@ -518,7 +586,11 @@ class Parser:
                     )
 
                 if self.poliz is not None:
-                    self.poliz.write_var(identifier.index)
+                    self.poliz.write_var(
+                        identifier.index,
+                        line=token.line,
+                        column=token.column,
+                    )
 
                 return identifier.data_type
 
@@ -543,12 +615,19 @@ class Parser:
                         value = token.lexeme[1:-1]
 
                 index = self.constant_table.add(value)
-                self.poliz.write_const(index)
+
+                self.poliz.write_const(
+                    index,
+                    line=token.line,
+                    column=token.column,
+                )
 
             if token.type == TokenType.INTEGER:
                 return "int"
+
             elif token.type == TokenType.FLOAT:
                 return "float"
+
             else:
                 return "string"
 
@@ -578,7 +657,11 @@ class Parser:
                 )
 
             if self.poliz is not None:
-                self.poliz.write_cmd(Command.NEG)
+                self.poliz.write_cmd(
+                    Command.NEG,
+                    line=token.line,
+                    column=token.column,
+                )
 
             return operand_type
 
@@ -586,14 +669,14 @@ class Parser:
 
     def parse_term(self):
         result_type = self.parse_unary()
-    
+
         while self.check_lexeme("*") or self.check_lexeme("/"):
             token = self.current_token
             operator = token.lexeme
             self.advance()
-    
+
             right_type = self.parse_unary()
-    
+
             if result_type is not None and right_type is not None:
                 if (
                     result_type != right_type
@@ -605,16 +688,16 @@ class Parser:
                         token.line,
                         token.column
                     )
-    
-            self.emit_operator(operator)
-    
+
+            self.emit_operator(operator, token)
+
             if result_type is None or right_type is None:
                 result_type = None
             elif operator == "/":
                 result_type = "float"
-    
+
         return result_type
-    
+
     def parse_additive(self):
         result_type = self.parse_term()
 
@@ -637,7 +720,7 @@ class Parser:
                         token.column
                     )
 
-            self.emit_operator(operator)
+            self.emit_operator(operator, token)
 
             if result_type is None or right_type is None:
                 result_type = None
@@ -667,9 +750,13 @@ class Parser:
                         token.column
                     )
 
-            self.emit_operator(operator)
+            self.emit_operator(operator, token)
 
-            return "bool" if result_type is not None and right_type is not None else None
+            return (
+                "bool"
+                if result_type is not None and right_type is not None
+                else None
+            )
 
         return result_type
 
@@ -677,21 +764,25 @@ class Parser:
         if self.check_lexeme("not"):
             token = self.current_token
             self.advance()
-    
+
             operand_type = self.parse_not_expression()
-    
+
             if operand_type is not None and operand_type != "bool":
                 raise ParserError(
                     "Операция 'not' применима только к типу bool",
                     token.line,
                     token.column
                 )
-    
+
             if self.poliz is not None:
-                self.poliz.write_cmd(Command.NOT)
-    
+                self.poliz.write_cmd(
+                    Command.NOT,
+                    line=token.line,
+                    column=token.column,
+                )
+
             return operand_type
-    
+
         return self.parse_comparison()
 
     def parse_and_expression(self):
@@ -711,7 +802,7 @@ class Parser:
                         token.column
                     )
 
-            self.emit_operator("and")
+            self.emit_operator("and", token)
 
             if result_type is None or right_type is None:
                 result_type = None
@@ -737,7 +828,7 @@ class Parser:
                         token.column
                     )
 
-            self.emit_operator("or")
+            self.emit_operator("or", token)
 
             if result_type is None or right_type is None:
                 result_type = None
@@ -745,4 +836,3 @@ class Parser:
                 result_type = "bool"
 
         return result_type
-    

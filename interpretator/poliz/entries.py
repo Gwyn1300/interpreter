@@ -14,3 +14,5 @@ class EntryType(Enum):
 class PostfixEntry:
     type: EntryType
     index: int
+    line: int | None = None
+    column: int | None = None

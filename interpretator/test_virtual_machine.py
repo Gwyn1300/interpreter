@@ -78,6 +78,7 @@ class TestVirtualMachine(unittest.TestCase):
     def test_set_constant_error(self):
         identifier = self.identifiers.get_by_index(0)
         identifier.is_const = True
+        self.vm.initialized_constants.add(identifier.index)
 
         self.vm.push_elm(
             PostfixEntry(EntryType.VAR, 0)
@@ -635,5 +636,97 @@ class TestVirtualMachine(unittest.TestCase):
         self.assertEqual(identifier.value, 5)
         self.assertTrue(identifier.initialized)
         self.assertEqual(self.vm.stack, [])
+
+    
+    def test_step_push_constant(self):
+        self.vm.entries = [
+            PostfixEntry(EntryType.CONST, 0),
+        ]
+
+        self.assertTrue(self.vm.step())
+
+        self.assertEqual(self.vm.stack, [42])
+        self.assertEqual(self.vm.pos, 1)
+
+
+    def test_step_execute_command(self):
+        const_10 = self.constants.add(10)
+        const_5 = self.constants.add(5)
+
+        self.vm.entries = [
+            PostfixEntry(EntryType.CONST, const_10),
+            PostfixEntry(EntryType.CONST, const_5),
+            PostfixEntry(EntryType.CMD, Command.ADD),
+        ]
+
+        # Первый шаг: помещаем 10 в стек.
+        self.assertTrue(self.vm.step())
+        self.assertEqual(self.vm.stack, [10])
+        self.assertEqual(self.vm.pos, 1)
+
+        # Второй шаг: помещаем 5 в стек.
+        self.assertTrue(self.vm.step())
+        self.assertEqual(self.vm.stack, [10, 5])
+        self.assertEqual(self.vm.pos, 2)
+
+        # Третий шаг: выполняем сложение.
+        self.assertTrue(self.vm.step())
+        self.assertEqual(self.vm.stack, [15])
+        self.assertEqual(self.vm.pos, 3)
+
+
+    def test_step_finished(self):
+        self.vm.entries = [
+            PostfixEntry(EntryType.CONST, 0),
+        ]
+
+        self.vm.step()
+
+        self.assertFalse(self.vm.step())
+        self.assertEqual(self.vm.pos, 1)
+        self.assertEqual(self.vm.stack, [42])
+
+    def test_step_jmp(self):
+        self.vm.entries = [
+            PostfixEntry(EntryType.CMD, Command.JMP),
+            PostfixEntry(EntryType.CMD_PTR, 3),
+            PostfixEntry(EntryType.CONST, 0),
+        ]
+    
+        self.assertTrue(self.vm.step())
+    
+        self.assertEqual(self.vm.pos, 3)
+        self.assertEqual(self.vm.stack, [])
+    
+    
+    def test_step_jz_false(self):
+        self.vm.entries = [
+            PostfixEntry(EntryType.CMD, Command.JZ),
+            PostfixEntry(EntryType.CMD_PTR, 3),
+            PostfixEntry(EntryType.CONST, 0),
+        ]
+    
+        self.vm.push_val(False)
+    
+        self.assertTrue(self.vm.step())
+    
+        self.assertEqual(self.vm.pos, 3)
+        self.assertEqual(self.vm.stack, [])
+    
+    
+    def test_step_jz_true(self):
+        self.vm.entries = [
+            PostfixEntry(EntryType.CMD, Command.JZ),
+            PostfixEntry(EntryType.CMD_PTR, 3),
+            PostfixEntry(EntryType.CONST, 0),
+        ]
+    
+        self.vm.push_val(True)
+    
+        self.assertTrue(self.vm.step())
+    
+        self.assertEqual(self.vm.pos, 2)
+        self.assertEqual(self.vm.stack, [])
+
 if __name__ == "__main__":
     unittest.main()

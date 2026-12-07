@@ -98,10 +98,10 @@ class VirtualMachine:
         """Делит левый операнд на правый."""
         right = self.resolve_value(self.pop_val())
         left = self.resolve_value(self.pop_val())
-    
+
         if right == 0:
             raise RuntimeError("Деление на ноль")
-    
+
         self.push_val(left / right)
 
     def execute_and(self):
@@ -201,69 +201,10 @@ class VirtualMachine:
             self.pos += 1
 
     def execute(self):
-        """Запускает выполнение ПОЛИЗа."""
-        operations = {
-            Command.SET: self.execute_set,
-            Command.ADD: self.execute_add,
-            Command.SUB: self.execute_sub,
-            Command.MUL: self.execute_mul,
-            Command.DIV: self.execute_div,
-            Command.AND: self.execute_and,
-            Command.OR: self.execute_or,
-            Command.NOT: self.execute_not,
-            Command.CMPE: self.execute_cmpe,
-            Command.CMPNE: self.execute_cmpne,
-            Command.CMPL: self.execute_cmpl,
-            Command.CMPLE: self.execute_cmple,
-            Command.CMPG: self.execute_cmpg,
-            Command.CMPGE: self.execute_cmpge,
-            Command.WRITE: self.execute_write,
-            Command.READ: self.execute_read,
-            Command.NEG: self.execute_neg,
-        }
+        """Запускает выполнение ПОЛИЗа до завершения программы."""
 
-        while self.pos < len(self.entries):
-            entry = self.entries[self.pos]
-
-            # Помещение переменной в стек.
-            if entry.type == EntryType.VAR:
-                self.push_elm(entry)
-                self.pos += 1
-                continue
-
-            # Помещение константы в стек.
-            if entry.type == EntryType.CONST:
-                self.push_elm(entry)
-                self.pos += 1
-                continue
-
-            # CMD_PTR обрабатывается командами перехода.
-            if entry.type == EntryType.CMD_PTR:
-                raise RuntimeError(
-                    f"Неожиданный адрес перехода на позиции {self.pos}"
-                )
-
-            command = Command(entry.index)
-
-            # Команды перехода самостоятельно изменяют pos.
-            if command == Command.JMP:
-                self.execute_jmp()
-                continue
-
-            if command == Command.JZ:
-                self.execute_jz()
-                continue
-
-            # Выполнение остальных команд.
-            operation = operations.get(command)
-
-            if operation is None:
-                raise RuntimeError(
-                    f"Команда {command.name} пока не реализована"
-                )
-
-            operation()
-            self.pos += 1 
+        while self.step():
+            pass
 
     def execute_write(self):
         """Выводит значение переменной или константы."""
@@ -319,3 +260,175 @@ class VirtualMachine:
             return value.value
 
         return value
+
+
+    def _debug_identifier(self, identifier):
+        """Преобразует переменную в данные для отладчика."""
+        return {
+            "name": identifier.name,
+            "type": identifier.data_type,
+            "value": identifier.value if identifier.initialized else None,
+            "initialized": identifier.initialized,
+            "is_const": identifier.is_const,
+            "scope_id": identifier.scope_id,
+            "index": identifier.index,
+        }
+
+    def _debug_stack_item(self, item):
+        """Преобразует элемент стека в данные для отладчика."""
+        if isinstance(item, Identifier):
+            return {
+                "kind": "variable",
+                **self._debug_identifier(item),
+            }
+
+        return {
+            "kind": "value",
+            "value": item,
+            "type": type(item).__name__,
+        }
+
+    def _get_variables_state(self):
+        """Возвращает состояние всех доступных переменных."""
+        variables = []
+
+        for bucket in self.identifier_table.buckets:
+            current = bucket
+
+            while current is not None:
+                identifier = current.identifier
+
+                variables.append(
+                    self._debug_identifier(identifier)
+                )
+
+                current = current.next
+
+        variables.sort(key=lambda item: item["index"])
+
+        return variables
+
+    def _get_current_entry(self):
+        """Возвращает информацию о следующем элементе ПОЛИЗа."""
+        if not self.has_next():
+            return None
+
+        entry = self.entries[self.pos]
+
+        result = {
+            "position": self.pos,
+            "type": entry.type.name,
+            "line": entry.line,
+            "column": entry.column,
+        }
+
+        if entry.type == EntryType.VAR:
+            identifier = self.identifier_table.get_by_index(
+                entry.index
+            )
+            result["value"] = identifier.name
+
+        elif entry.type == EntryType.CONST:
+            result["value"] = self.constant_table.get(
+                entry.index
+            )
+
+        elif entry.type == EntryType.CMD:
+            result["value"] = Command(entry.index).name
+
+        elif entry.type == EntryType.CMD_PTR:
+            result["value"] = entry.index
+
+        return result
+
+    def get_state(self):
+        """Возвращает текущее состояние виртуальной машины."""
+        return {
+            "status": (
+                "running" if self.has_next() else "finished"
+            ),
+            "position": self.pos,
+            "current_entry": self._get_current_entry(),
+            "stack": [
+                self._debug_stack_item(item)
+                for item in self.stack
+            ],
+            "variables": self._get_variables_state(),
+        }
+
+    def has_next(self) -> bool:
+        """Проверяет, остались ли элементы ПОЛИЗа для выполнения."""
+        return self.pos < len(self.entries)
+
+    def step(self) -> bool:
+        """Выполняет один элемент ПОЛИЗа.
+
+        Возвращает True, если элемент был выполнен.
+        Возвращает False, если выполнение программы завершено.
+        """
+
+        if not self.has_next():
+            return False
+
+        entry = self.entries[self.pos]
+
+        # Помещение переменной в стек.
+        if entry.type == EntryType.VAR:
+            self.push_elm(entry)
+            self.pos += 1
+            return True
+
+        # Помещение константы в стек.
+        if entry.type == EntryType.CONST:
+            self.push_elm(entry)
+            self.pos += 1
+            return True
+
+        # Адрес перехода не может выполняться самостоятельно.
+        if entry.type == EntryType.CMD_PTR:
+            raise RuntimeError(
+                f"Неожиданный адрес перехода на позиции {self.pos}"
+            )
+
+        command = Command(entry.index)
+
+        # Команды перехода самостоятельно изменяют pos.
+        if command == Command.JMP:
+            self.execute_jmp()
+            return True
+
+        if command == Command.JZ:
+            self.execute_jz()
+            return True
+
+        operations = {
+            Command.SET: self.execute_set,
+            Command.ADD: self.execute_add,
+            Command.SUB: self.execute_sub,
+            Command.MUL: self.execute_mul,
+            Command.DIV: self.execute_div,
+            Command.AND: self.execute_and,
+            Command.OR: self.execute_or,
+            Command.NOT: self.execute_not,
+            Command.CMPE: self.execute_cmpe,
+            Command.CMPNE: self.execute_cmpne,
+            Command.CMPL: self.execute_cmpl,
+            Command.CMPLE: self.execute_cmple,
+            Command.CMPG: self.execute_cmpg,
+            Command.CMPGE: self.execute_cmpge,
+            Command.WRITE: self.execute_write,
+            Command.READ: self.execute_read,
+            Command.NEG: self.execute_neg,
+        }
+
+        operation = operations.get(command)
+
+        if operation is None:
+            raise RuntimeError(
+                f"Команда {command.name} пока не реализована"
+            )
+
+        operation()
+        self.pos += 1
+
+        return True
