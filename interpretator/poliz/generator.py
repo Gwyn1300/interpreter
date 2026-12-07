@@ -73,30 +73,52 @@ class PolizGenerator:
         return self.entries
 
     
-    def dump(self, identifier_table, constant_table):
-        lines = []
     
-        for i, entry in enumerate(self.entries):
+    def dump(self, identifier_table, constant_table):
+        elements = []
+    
+        command_names = {
+            Command.ADD: "add",
+            Command.SUB: "sub",
+            Command.MUL: "mul",
+            Command.DIV: "div",
+            Command.AND: "and",
+            Command.OR: "or",
+            Command.NOT: "not",
+            Command.CMPE: "cmpe",
+            Command.CMPL: "cmpl",
+            Command.CMPLE: "cmple",
+            Command.CMPG: "cmpg",
+            Command.CMPGE: "cmpge",
+            Command.SET: "set",
+            Command.WRITE: "write",
+            Command.READ: "read",
+            Command.JMP: "jmp",
+            Command.JZ: "jz",
+        }
+    
+        for entry in self.entries:
             if entry.type == EntryType.VAR:
                 identifier = identifier_table.get_by_index(entry.index)
-                text = f"{i}: переменная {identifier.name}"
+                text = identifier.name
     
             elif entry.type == EntryType.CONST:
                 value = constant_table.get(entry.index)
-                text = f"{i}: константа {value}"
+                text = str(value)
     
             elif entry.type == EntryType.CMD:
                 command = Command(entry.index)
-                text = f"{i}: операция {command.name}"
+                text = command_names.get(command, command.name.lower())
     
             elif entry.type == EntryType.CMD_PTR:
-                text = f"{i}: адрес перехода {entry.index}"
+                text = str(entry.index)
     
             else:
-                text = f"{i}: неизвестный элемент"
+                text = "?"
     
-            lines.append(text)
+            elements.append(text)
     
-        return "\n".join(lines)
+        return " ".join(elements)
+
     
     

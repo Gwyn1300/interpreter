@@ -10,20 +10,24 @@ from PySide6.QtWidgets import (
     QPushButton,
     QFileDialog,
     QMessageBox,
+    QTextEdit,
+    QInputDialog,
 )
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QTextCursor, QTextFormat
+
+import io
+from contextlib import redirect_stdout
 
 from gui.code_editor import CodeEditor
 from gui.syntax_highlighter import SyntaxHighlighter
 from gui.error_panel import ErrorPanel
+
 from interpreter import Interpreter
 from parser.errors import ParserError
-import io
-from contextlib import redirect_stdout
-from vm.virtual_machine import VirtualMachine
+from lexer.lexer import LexerError
 from debugger.debugger import Debugger
-from PySide6.QtGui import QColor, QTextCursor, QTextFormat
-from PySide6.QtWidgets import QTextEdit, QInputDialog
+
 
 class MainWindow(QMainWindow):
 
@@ -42,7 +46,7 @@ class MainWindow(QMainWindow):
 
         self.create_menu()
         self.create_interface()
-        
+
     def create_menu(self):
         menu_bar = self.menuBar()
 
@@ -66,14 +70,13 @@ class MainWindow(QMainWindow):
         run_menu.addAction("Продолжить")
         run_menu.addAction("Сбросить")
 
-    
     def create_interface(self):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
 
         main_layout = QVBoxLayout(central_widget)
 
-        # Панель управления
+        # Панель управления.
         toolbar_layout = QHBoxLayout()
 
         self.run_button = QPushButton("▶ Запустить")
@@ -85,7 +88,7 @@ class MainWindow(QMainWindow):
         self.step_button.clicked.connect(self.step_execution)
         self.continue_button.clicked.connect(self.continue_execution)
         self.reset_button.clicked.connect(self.reset_execution)
-        
+
         toolbar_layout.addWidget(self.run_button)
         toolbar_layout.addWidget(self.step_button)
         toolbar_layout.addWidget(self.continue_button)
@@ -94,7 +97,7 @@ class MainWindow(QMainWindow):
 
         main_layout.addLayout(toolbar_layout)
 
-        # Редактор и нижняя панель
+        # Редактор и нижняя панель.
         splitter = QSplitter(Qt.Orientation.Vertical)
 
         self.editor = CodeEditor()
@@ -109,7 +112,7 @@ class MainWindow(QMainWindow):
 
         splitter.addWidget(self.editor)
 
-        # Вкладки отладчика
+        # Вкладки отладчика.
         self.debug_tabs = QTabWidget()
 
         self.poliz_view = QPlainTextEdit()
@@ -137,7 +140,6 @@ class MainWindow(QMainWindow):
         splitter.setSizes([550, 250])
 
         main_layout.addWidget(splitter)
-
 
     def open_file(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -220,7 +222,6 @@ class MainWindow(QMainWindow):
             return
 
         cursor = self.editor.textCursor()
-
         cursor.movePosition(cursor.MoveOperation.Start)
 
         for _ in range(line - 1):
@@ -237,7 +238,6 @@ class MainWindow(QMainWindow):
         self.editor.setTextCursor(cursor)
         self.editor.setFocus()
 
-    
     def compile_program(self):
         source = self.editor.toPlainText()
 
@@ -247,7 +247,8 @@ class MainWindow(QMainWindow):
         self.variables_view.clear()
         self.output_view.clear()
         self.editor.highlight_error_line(None)
-        
+        self.editor.highlight_execution_line(None)
+
         try:
             # Подготавливаем программу.
             state = self.debugger.start(source)
@@ -270,16 +271,22 @@ class MainWindow(QMainWindow):
                 error.line,
                 error.column
             )
-
             self.editor.highlight_error_line(error.line)
+            self.debug_tabs.setCurrentWidget(self.errors_view)
 
+        except LexerError as error:
+            self.errors_view.add_error(
+                error.message,
+                error.line,
+                error.column
+            )
+            self.editor.highlight_error_line(error.line)
             self.debug_tabs.setCurrentWidget(self.errors_view)
 
         except Exception as error:
+            self.highlight_runtime_error()
             self.errors_view.add_error(str(error))
             self.debug_tabs.setCurrentWidget(self.errors_view)
-
-
 
     def update_debug_views(self, state):
         """Обновляет панели отладчика."""
@@ -290,6 +297,7 @@ class MainWindow(QMainWindow):
         for item in state["stack"]:
             if item["kind"] == "variable":
                 value = item["value"]
+
                 if value is None:
                     value = "не инициализирована"
 
@@ -318,7 +326,9 @@ class MainWindow(QMainWindow):
             )
 
         self.variables_view.setPlainText("\n".join(variable_lines))
+
         self.update_execution_highlight(state)
+
         # Подсветка текущей инструкции ПОЛИЗа.
         current_entry = state.get("current_entry")
 
@@ -327,11 +337,7 @@ class MainWindow(QMainWindow):
         else:
             self.highlight_poliz_entry(None)
 
-            
     def run_to_completion(self):
-        import io
-        from contextlib import redirect_stdout
-
         output = io.StringIO()
 
         with redirect_stdout(output):
@@ -342,18 +348,15 @@ class MainWindow(QMainWindow):
 
         self.debug_tabs.setCurrentWidget(self.output_view)
 
-    
     def step_execution(self):
         try:
-            # Если программа ещё не подготовлена — компилируем.
-            if (
-                self.debugger.vm is None
-                or not self.debugger.is_running()
-            ):
+            # Компилируем программу только при первом нажатии.
+            if self.debugger.vm is None:
                 source = self.editor.toPlainText()
 
                 self.errors_view.clear_errors()
                 self.editor.highlight_error_line(None)
+                self.editor.highlight_execution_line(None)
                 self.output_view.clear()
                 self.stack_view.clear()
                 self.variables_view.clear()
@@ -367,30 +370,52 @@ class MainWindow(QMainWindow):
                 )
                 self.poliz_view.setPlainText(poliz_text)
 
-            # Выполняем один элемент с перехватом вывода.
+            # Если программа уже завершилась, ничего не делаем.
+            if not self.debugger.is_running():
+                return
+
+            # Выполняем один шаг с перехватом вывода.
             output = io.StringIO()
 
             with redirect_stdout(output):
                 state = self.debugger.step()
 
-            
+            # Добавляем полученный вывод в окно результата.
+            new_output = output.getvalue()
+
+            if new_output:
+                self.output_view.moveCursor(
+                    self.output_view.textCursor().MoveOperation.End
+                )
+                self.output_view.insertPlainText(new_output)
+
             self.update_debug_views(state)
 
-            # При пошаговом выполнении открываем ПОЛИЗ.
+            # Оставляем открытой вкладку ПОЛИЗ.
             self.debug_tabs.setCurrentWidget(self.poliz_view)
-        
+
         except ParserError as error:
             self.errors_view.add_error(
                 error.message,
                 error.line,
                 error.column
             )
+            self.editor.highlight_error_line(error.line)
+            self.debug_tabs.setCurrentWidget(self.errors_view)
+
+        except LexerError as error:
+            self.errors_view.add_error(
+                error.message,
+                error.line,
+                error.column
+            )
+            self.editor.highlight_error_line(error.line)
             self.debug_tabs.setCurrentWidget(self.errors_view)
 
         except Exception as error:
+            self.highlight_runtime_error()
             self.errors_view.add_error(str(error))
             self.debug_tabs.setCurrentWidget(self.errors_view)
-
 
     def continue_execution(self):
         try:
@@ -416,9 +441,9 @@ class MainWindow(QMainWindow):
             self.debug_tabs.setCurrentWidget(self.output_view)
 
         except Exception as error:
+            self.highlight_runtime_error()
             self.errors_view.add_error(str(error))
             self.debug_tabs.setCurrentWidget(self.errors_view)
-
 
     def reset_execution(self):
         try:
@@ -428,7 +453,7 @@ class MainWindow(QMainWindow):
             self.output_view.clear()
             self.errors_view.clear_errors()
             self.editor.highlight_error_line(None)
-            
+
             state = self.debugger.reset()
 
             poliz_text = self.interpreter.poliz.dump(
@@ -448,12 +473,21 @@ class MainWindow(QMainWindow):
                 error.line,
                 error.column
             )
+            self.editor.highlight_error_line(error.line)
+            self.debug_tabs.setCurrentWidget(self.errors_view)
+
+        except LexerError as error:
+            self.errors_view.add_error(
+                error.message,
+                error.line,
+                error.column
+            )
+            self.editor.highlight_error_line(error.line)
             self.debug_tabs.setCurrentWidget(self.errors_view)
 
         except Exception as error:
             self.errors_view.add_error(str(error))
             self.debug_tabs.setCurrentWidget(self.errors_view)
-
 
     def update_execution_highlight(self, state):
         """Подсвечивает строку текущей команды ПОЛИЗа."""
@@ -465,8 +499,28 @@ class MainWindow(QMainWindow):
             return
 
         line = current_entry.get("line")
-
         self.editor.highlight_execution_line(line)
+
+    def highlight_runtime_error(self):
+        """Подсвечивает строку, на которой произошла ошибка выполнения."""
+
+        vm = self.debugger.vm
+
+        if vm is None:
+            return
+
+        if not (0 <= vm.pos < len(vm.entries)):
+            return
+
+        entry = vm.entries[vm.pos]
+        line = getattr(entry, "line", None)
+
+        # Убираем жёлтую подсветку выполнения.
+        self.editor.highlight_execution_line(None)
+
+        # Подсвечиваем строку ошибки красным.
+        if line is not None:
+            self.editor.highlight_error_line(line)
 
     def highlight_poliz_entry(self, position):
         """Подсвечивает текущую инструкцию ПОЛИЗа."""

@@ -1,3 +1,4 @@
+
 from lexer.token import Token, TokenType
 
 from lexer.automata.identifier_automaton import IdentifierAutomaton
@@ -10,13 +11,12 @@ from lexer.language_definitions import KEYWORDS, SPECIAL_SYMBOLS
 
 
 class LexerError(Exception):
-    class LexerError(Exception):
-        def __init__(self, message, line=None, column=None):
-            self.message = message
-            self.line = line
-            self.column = column
+    def __init__(self, message, line=None, column=None):
+        self.message = message
+        self.line = line
+        self.column = column
 
-            super().__init__(message)
+        super().__init__(message)
 
 
 class Lexer:
@@ -31,7 +31,6 @@ class Lexer:
         self.string = StringAutomaton()
         self.operator = OperatorAutomaton()
         self.delimiter = DelimiterAutomaton()
-        self.comment = CommentAutomaton()
 
         self.tokens = []
 
@@ -43,9 +42,7 @@ class Lexer:
 
     def get_line_column(self, position):
         line = self.source.count('\n', 0, position) + 1
-
         last_newline = self.source.rfind('\n', 0, position)
-
         column = position - last_newline
 
         return line, column
@@ -86,7 +83,7 @@ class Lexer:
             start = self.position
             char = self.current_char()
 
-            # 2. Строки
+            # 1. Строки
             if char == '"':
                 result = self.string.process(
                     self.source,
@@ -95,9 +92,11 @@ class Lexer:
 
                 if not result.accepted:
                     line, column = self.get_line_column(start)
+
                     raise LexerError(
-                        f"Некорректная строка: "
-                        f"строка {line}, столбец {column}"
+                        "Некорректная строка",
+                        line,
+                        column
                     )
 
                 self.add_token(
@@ -110,7 +109,7 @@ class Lexer:
                 self.position = result.end_position
                 continue
 
-            # 3. Числа
+            # 2. Числа
             if '0' <= char <= '9':
                 result = self.number.process(
                     self.source,
@@ -119,9 +118,11 @@ class Lexer:
 
                 if not result.accepted:
                     line, column = self.get_line_column(start)
+
                     raise LexerError(
-                        f"Некорректное число: "
-                        f"строка {line}, столбец {column}"
+                        "Некорректное число",
+                        line,
+                        column
                     )
 
                 self.add_token(
@@ -134,7 +135,7 @@ class Lexer:
                 self.position = result.end_position
                 continue
 
-            # 4. Идентификаторы и ключевые слова
+            # 3. Идентификаторы и ключевые слова
             if (
                 ('a' <= char <= 'z')
                 or ('A' <= char <= 'Z')
@@ -147,9 +148,11 @@ class Lexer:
 
                 if not result.accepted:
                     line, column = self.get_line_column(start)
+
                     raise LexerError(
-                        f"Некорректный идентификатор: "
-                        f"строка {line}, столбец {column}"
+                        "Некорректный идентификатор",
+                        line,
+                        column
                     )
 
                 if result.lexeme in KEYWORDS:
@@ -167,7 +170,7 @@ class Lexer:
                 self.position = result.end_position
                 continue
 
-            # 5. Операторы
+            # 4. Операторы
             result = self.operator.process(
                 self.source,
                 self.position
@@ -184,7 +187,7 @@ class Lexer:
                 self.position = result.end_position
                 continue
 
-            # 6. Разделители и скобки
+            # 5. Разделители и скобки
             result = self.delimiter.process(
                 self.source,
                 self.position
@@ -201,12 +204,13 @@ class Lexer:
                 self.position = result.end_position
                 continue
 
-            # Если ни один автомат не распознал символ
+            # 6. Неизвестный символ
             line, column = self.get_line_column(start)
 
             raise LexerError(
-                f"Неизвестный символ '{char}': "
-                f"строка {line}, столбец {column}"
+                f"Неизвестный символ '{char}'",
+                line,
+                column
             )
 
         # Добавляем токен конца файла
