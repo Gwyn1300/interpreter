@@ -22,6 +22,8 @@ import io
 from contextlib import redirect_stdout
 from vm.virtual_machine import VirtualMachine
 from debugger.debugger import Debugger
+from PySide6.QtGui import QColor, QTextCursor, QTextFormat
+from PySide6.QtWidgets import QTextEdit, QInputDialog
 
 class MainWindow(QMainWindow):
 
@@ -30,7 +32,10 @@ class MainWindow(QMainWindow):
 
         self.current_file = None
         self.interpreter = Interpreter()
-        self.debugger = Debugger(self.interpreter)
+        self.debugger = Debugger(
+            self.interpreter,
+            input_provider=self.request_input
+        )
 
         self.setWindowTitle("Интерпретатор — IDE")
         self.resize(1200, 800)
@@ -78,7 +83,9 @@ class MainWindow(QMainWindow):
 
         self.run_button.clicked.connect(self.compile_program)
         self.step_button.clicked.connect(self.step_execution)
-
+        self.continue_button.clicked.connect(self.continue_execution)
+        self.reset_button.clicked.connect(self.reset_execution)
+        
         toolbar_layout.addWidget(self.run_button)
         toolbar_layout.addWidget(self.step_button)
         toolbar_layout.addWidget(self.continue_button)
@@ -239,7 +246,8 @@ class MainWindow(QMainWindow):
         self.stack_view.clear()
         self.variables_view.clear()
         self.output_view.clear()
-
+        self.editor.highlight_error_line(None)
+        
         try:
             # Подготавливаем программу.
             state = self.debugger.start(source)
@@ -262,6 +270,9 @@ class MainWindow(QMainWindow):
                 error.line,
                 error.column
             )
+
+            self.editor.highlight_error_line(error.line)
+
             self.debug_tabs.setCurrentWidget(self.errors_view)
 
         except Exception as error:
@@ -307,8 +318,16 @@ class MainWindow(QMainWindow):
             )
 
         self.variables_view.setPlainText("\n".join(variable_lines))
+        self.update_execution_highlight(state)
+        # Подсветка текущей инструкции ПОЛИЗа.
+        current_entry = state.get("current_entry")
 
+        if current_entry is not None:
+            self.highlight_poliz_entry(current_entry["position"])
+        else:
+            self.highlight_poliz_entry(None)
 
+            
     def run_to_completion(self):
         import io
         from contextlib import redirect_stdout
@@ -327,46 +346,39 @@ class MainWindow(QMainWindow):
     def step_execution(self):
         try:
             # Если программа ещё не подготовлена — компилируем.
-            if self.debugger.vm is None:
+            if (
+                self.debugger.vm is None
+                or not self.debugger.is_running()
+            ):
                 source = self.editor.toPlainText()
-    
+
                 self.errors_view.clear_errors()
+                self.editor.highlight_error_line(None)
                 self.output_view.clear()
                 self.stack_view.clear()
                 self.variables_view.clear()
                 self.poliz_view.clear()
-    
+
                 state = self.debugger.start(source)
-    
+
                 poliz_text = self.interpreter.poliz.dump(
                     self.interpreter.identifier_table,
                     self.interpreter.constant_table
                 )
                 self.poliz_view.setPlainText(poliz_text)
-    
+
             # Выполняем один элемент с перехватом вывода.
             output = io.StringIO()
-    
+
             with redirect_stdout(output):
                 state = self.debugger.step()
-    
-            # Добавляем новый вывод к предыдущему.
-            new_output = output.getvalue()
-    
-            if new_output:
-                self.output_view.moveCursor(
-                    self.output_view.textCursor().MoveOperation.End
-                )
-                self.output_view.insertPlainText(new_output)
-    
+
+            
             self.update_debug_views(state)
-    
-            # Показываем результат, если он появился.
-            if new_output:
-                self.debug_tabs.setCurrentWidget(self.output_view)
-            else:
-                self.debug_tabs.setCurrentWidget(self.stack_view)
-    
+
+            # При пошаговом выполнении открываем ПОЛИЗ.
+            self.debug_tabs.setCurrentWidget(self.poliz_view)
+        
         except ParserError as error:
             self.errors_view.add_error(
                 error.message,
@@ -374,8 +386,121 @@ class MainWindow(QMainWindow):
                 error.column
             )
             self.debug_tabs.setCurrentWidget(self.errors_view)
-    
+
         except Exception as error:
             self.errors_view.add_error(str(error))
             self.debug_tabs.setCurrentWidget(self.errors_view)
 
+
+    def continue_execution(self):
+        try:
+            if self.debugger.vm is None:
+                self.step_execution()
+                return
+
+            output = io.StringIO()
+
+            with redirect_stdout(output):
+                state = self.debugger.continue_execution()
+
+            new_output = output.getvalue()
+
+            if new_output:
+                self.output_view.moveCursor(
+                    self.output_view.textCursor().MoveOperation.End
+                )
+                self.output_view.insertPlainText(new_output)
+
+            self.update_debug_views(state)
+
+            self.debug_tabs.setCurrentWidget(self.output_view)
+
+        except Exception as error:
+            self.errors_view.add_error(str(error))
+            self.debug_tabs.setCurrentWidget(self.errors_view)
+
+
+    def reset_execution(self):
+        try:
+            if self.debugger.source is None:
+                return
+
+            self.output_view.clear()
+            self.errors_view.clear_errors()
+            self.editor.highlight_error_line(None)
+            
+            state = self.debugger.reset()
+
+            poliz_text = self.interpreter.poliz.dump(
+                self.interpreter.identifier_table,
+                self.interpreter.constant_table
+            )
+
+            self.poliz_view.setPlainText(poliz_text)
+
+            self.update_debug_views(state)
+            self.editor.highlight_execution_line(None)
+            self.debug_tabs.setCurrentWidget(self.stack_view)
+
+        except ParserError as error:
+            self.errors_view.add_error(
+                error.message,
+                error.line,
+                error.column
+            )
+            self.debug_tabs.setCurrentWidget(self.errors_view)
+
+        except Exception as error:
+            self.errors_view.add_error(str(error))
+            self.debug_tabs.setCurrentWidget(self.errors_view)
+
+
+    def update_execution_highlight(self, state):
+        """Подсвечивает строку текущей команды ПОЛИЗа."""
+
+        current_entry = state.get("current_entry")
+
+        if current_entry is None:
+            self.editor.highlight_execution_line(None)
+            return
+
+        line = current_entry.get("line")
+
+        self.editor.highlight_execution_line(line)
+
+    def highlight_poliz_entry(self, position):
+        """Подсвечивает текущую инструкцию ПОЛИЗа."""
+
+        selections = []
+
+        if position is not None:
+            block = self.poliz_view.document().findBlockByNumber(position)
+
+            if block.isValid():
+                selection = QTextEdit.ExtraSelection()
+
+                selection.format.setBackground(QColor("#665c20"))
+                selection.format.setProperty(
+                    QTextFormat.Property.FullWidthSelection,
+                    True
+                )
+
+                selection.cursor = QTextCursor(block)
+                selections.append(selection)
+
+        self.poliz_view.setExtraSelections(selections)
+
+    def request_input(self, identifier):
+        """Запрашивает значение переменной через графический интерфейс."""
+
+        value, accepted = QInputDialog.getText(
+            self,
+            "Ввод данных",
+            f"Введите значение переменной '{identifier.name}' "
+            f"({identifier.data_type}):"
+        )
+
+        if not accepted:
+            raise RuntimeError("Ввод данных отменён пользователем")
+
+        return value

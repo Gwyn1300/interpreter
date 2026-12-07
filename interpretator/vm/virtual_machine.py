@@ -10,6 +10,7 @@ class VirtualMachine:
         entries: list[PostfixEntry],
         identifier_table: IdentifierTable,
         constant_table: ConstantTable,
+        input_provider=None,
     ):
         self.entries = entries
         self.identifier_table = identifier_table
@@ -18,6 +19,8 @@ class VirtualMachine:
 
         self.pos = 0
         self.stack = []
+
+        self.input_provider = input_provider
 
     def push_val(self, value):
         """Помещает вычисленное значение в стек."""
@@ -225,7 +228,10 @@ class VirtualMachine:
                 f"Нельзя изменить константу '{identifier.name}'"
             )
 
-        value = input()
+        if self.input_provider is not None:
+            value = self.input_provider(identifier)
+        else:
+            value = input()
 
         try:
             if identifier.data_type == "int":

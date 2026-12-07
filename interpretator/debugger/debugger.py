@@ -4,8 +4,9 @@ from vm.virtual_machine import VirtualMachine
 
 class Debugger:
 
-    def __init__(self, interpreter):
+    def __init__(self, interpreter, input_provider=None):
         self.interpreter = interpreter
+        self.input_provider = input_provider
         self.vm = None
         self.source = None
 
@@ -20,6 +21,7 @@ class Debugger:
             entries=entries,
             identifier_table=self.interpreter.identifier_table,
             constant_table=self.interpreter.constant_table,
+            input_provider=self.input_provider,
         )
 
         return self.get_state()
@@ -68,3 +70,11 @@ class Debugger:
         """Проверяет, осталось ли что выполнять."""
 
         return self.vm is not None and self.vm.has_next()
+
+    def reset(self):
+        """Повторно компилирует программу и сбрасывает выполнение."""
+
+        if self.source is None:
+            raise RuntimeError("Нет исходного кода для сброса")
+
+        return self.start(self.source)

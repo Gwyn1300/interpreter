@@ -5,13 +5,18 @@ from lexer.automata.number_automaton import NumberAutomaton
 from lexer.automata.string_automaton import StringAutomaton
 from lexer.automata.operator_automaton import OperatorAutomaton
 from lexer.automata.delimiter_automaton import DelimiterAutomaton
-from lexer.automata.comment_automaton import CommentAutomaton
 
 from lexer.language_definitions import KEYWORDS, SPECIAL_SYMBOLS
 
 
 class LexerError(Exception):
-    pass
+    class LexerError(Exception):
+        def __init__(self, message, line=None, column=None):
+            self.message = message
+            self.line = line
+            self.column = column
+
+            super().__init__(message)
 
 
 class Lexer:
@@ -80,24 +85,6 @@ class Lexer:
 
             start = self.position
             char = self.current_char()
-
-            # 1. Комментарии
-            if char == '/':
-                result = self.comment.process(
-                    self.source,
-                    self.position
-                )
-
-                if result.error:
-                    line, column = self.get_line_column(start)
-                    raise LexerError(
-                        f"Ошибка комментария в строке {line}, "
-                        f"столбце {column}: {result.error}"
-                    )
-
-                if result.accepted:
-                    self.position = result.end_position
-                    continue
 
             # 2. Строки
             if char == '"':

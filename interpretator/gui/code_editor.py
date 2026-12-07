@@ -22,6 +22,8 @@ class CodeEditor(QPlainTextEdit):
         super().__init__(parent)
 
         self.line_number_area = LineNumberArea(self)
+        self.execution_line = None
+        self.error_line = None
 
         self.blockCountChanged.connect(
             self.update_line_number_area_width
@@ -126,20 +128,78 @@ class CodeEditor(QPlainTextEdit):
             block_number += 1
 
     def highlight_current_line(self):
+        self.update_highlights()
+
+
+    def highlight_execution_line(self, line):
+        """Подсвечивает строку текущей инструкции."""
+    
+        self.execution_line = line
+        self.update_highlights()
+    
+    
+    def highlight_error_line(self, line):
+        """Подсвечивает строку с ошибкой."""
+    
+        self.error_line = line
+        self.update_highlights()
+    
+    
+    def update_highlights(self):
+        """Объединяет все виды подсветки редактора."""
+    
         selections = []
     
+        # Текущая строка курсора.
         if not self.isReadOnly():
             selection = QTextEdit.ExtraSelection()
-    
             selection.format.setBackground(QColor("#2a2d2e"))
             selection.format.setProperty(
                 QTextFormat.Property.FullWidthSelection,
                 True
             )
-    
             selection.cursor = self.textCursor()
             selection.cursor.clearSelection()
-    
             selections.append(selection)
     
+        # Строка выполнения.
+        if self.execution_line is not None:
+            self.add_line_selection(
+                selections,
+                self.execution_line,
+                "#665c20"
+            )
+    
+        # Строка ошибки.
+        if self.error_line is not None:
+            self.add_line_selection(
+                selections,
+                self.error_line,
+                "#702a2a"
+            )
+    
         self.setExtraSelections(selections)
+    
+    
+    def add_line_selection(self, selections, line, color):
+        """Добавляет подсветку указанной строки."""
+    
+        if line is None or line < 1:
+            return
+    
+        block = self.document().findBlockByNumber(line - 1)
+    
+        if not block.isValid():
+            return
+    
+        selection = QTextEdit.ExtraSelection()
+        selection.format.setBackground(QColor(color))
+        selection.format.setProperty(
+            QTextFormat.Property.FullWidthSelection,
+            True
+        )
+        selection.cursor = self.textCursor()
+        selection.cursor.setPosition(block.position())
+        selection.cursor.clearSelection()
+    
+        selections.append(selection)
