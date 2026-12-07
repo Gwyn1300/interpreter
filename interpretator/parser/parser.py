@@ -1,4 +1,3 @@
-
 from lexer.token import TokenType
 from parser.errors import ParserError
 from poliz.commands import Command

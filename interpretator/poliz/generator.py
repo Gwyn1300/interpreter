@@ -1,4 +1,3 @@
-
 from poliz.entries import EntryType, PostfixEntry
 from poliz.commands import Command
 
@@ -73,52 +72,28 @@ class PolizGenerator:
         return self.entries
 
     
-    
     def dump(self, identifier_table, constant_table):
-        elements = []
+        lines = []
     
-        command_names = {
-            Command.ADD: "add",
-            Command.SUB: "sub",
-            Command.MUL: "mul",
-            Command.DIV: "div",
-            Command.AND: "and",
-            Command.OR: "or",
-            Command.NOT: "not",
-            Command.CMPE: "cmpe",
-            Command.CMPL: "cmpl",
-            Command.CMPLE: "cmple",
-            Command.CMPG: "cmpg",
-            Command.CMPGE: "cmpge",
-            Command.SET: "set",
-            Command.WRITE: "write",
-            Command.READ: "read",
-            Command.JMP: "jmp",
-            Command.JZ: "jz",
-        }
-    
-        for entry in self.entries:
+        for i, entry in enumerate(self.entries):
             if entry.type == EntryType.VAR:
                 identifier = identifier_table.get_by_index(entry.index)
-                text = identifier.name
+                text = f"{i}: переменная {identifier.name}"
     
             elif entry.type == EntryType.CONST:
                 value = constant_table.get(entry.index)
-                text = str(value)
+                text = f"{i}: константа {value}"
     
             elif entry.type == EntryType.CMD:
                 command = Command(entry.index)
-                text = command_names.get(command, command.name.lower())
+                text = f"{i}: операция {command.name}"
     
             elif entry.type == EntryType.CMD_PTR:
-                text = str(entry.index)
+                text = f"{i}: адрес перехода {entry.index}"
     
             else:
-                text = "?"
+                text = f"{i}: неизвестный элемент"
     
-            elements.append(text)
+            lines.append(text)
     
-        return " ".join(elements)
-
-    
-    
+        return "\n".join(lines)
