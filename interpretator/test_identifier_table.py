@@ -95,7 +95,20 @@ class TestIdentifierTable(unittest.TestCase):
         with self.assertRaises(ScopeError):
             self.table.exit_scope()
 
+    def test_get_by_index_after_scope_exit(self):
+        self.table.enter_scope()
     
+        identifier = Identifier("y", "int")
+        self.table.insert(identifier)
+    
+        index = identifier.index
+    
+        self.table.exit_scope()
+    
+        result = self.table.get_by_index(index)
+    
+        self.assertIs(result, identifier)
+        self.assertEqual(result.name, "y")
 
 if __name__ == "__main__":
     unittest.main()

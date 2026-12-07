@@ -53,6 +53,7 @@ class IdentifierTable:
             scope_id=0,
             level=0,
         )
+        self._identifiers_by_index: dict[int, Identifier] = {}
 
     def _hash(self, name: str) -> int:
         """Вычисляет индекс ячейки хеш-таблицы."""
@@ -124,10 +125,7 @@ class IdentifierTable:
 
     def insert(self, identifier: Identifier) -> None:
         """Добавляет идентификатор в текущую область."""
-        if identifier.index == -1:
-            identifier.index = self._next_index
-            self._next_index += 1
-        
+
         if self._find_in_scope(
             identifier.name,
             self._current_scope.scope_id,
@@ -137,7 +135,21 @@ class IdentifierTable:
                 f"уже объявлен в этой области"
             )
 
+        if identifier.index == -1:
+            identifier.index = self._next_index
+            self._next_index += 1
+        else:
+            if identifier.index in self._identifiers_by_index:
+                raise ValueError("Индекс идентификатора уже занят")
+
+            self._next_index = max(
+                self._next_index,
+                identifier.index + 1
+            )
+
         identifier.scope_id = self._current_scope.scope_id
+
+        self._identifiers_by_index[identifier.index] = identifier
 
         index = self._hash(identifier.name)
 
@@ -147,7 +159,6 @@ class IdentifierTable:
         )
 
         self.buckets[index] = new_node
-
     def lookup(self, name: str) -> Identifier:
         """Ищет идентификатор в текущей и внешних областях."""
         scope = self._current_scope
@@ -178,3 +189,13 @@ class IdentifierTable:
 
         identifier.value = value
         identifier.initialized = True
+
+    def get_by_index(self, index: int) -> Identifier:
+        """Возвращает идентификатор по индексу."""
+    
+        try:
+            return self._identifiers_by_index[index]
+        except KeyError:
+            raise UndefinedIdentifierError(
+                f"Идентификатор с индексом {index} не найден"
+            )
